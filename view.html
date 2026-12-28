@@ -1,0 +1,60 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>DoorView</title>
+<style>
+*{box-sizing:border-box}body{background:#10191e;color:#eef6f6;font:16px/1.5 system-ui;margin:0 auto;padding:22px;max-width:760px}header,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;color:#7ce6c7;font-weight:bold;letter-spacing:.12em;font-size:13px}h1{font-size:30px;letter-spacing:-1px;margin:16px 0}section{background:#1c2a32;border-radius:18px;padding:18px;margin:16px 0}button,select,input{font:inherit;color:white;background:#2b414b;border:0;border-radius:10px;padding:12px;max-width:100%}button{cursor:pointer;font-weight:600}button.primary{background:#80e5c4;color:#082e26}button:disabled{opacity:.45}p,small{color:#b4c7cf}b{color:#80e5c4}video,#live{width:100%;max-height:52vh;object-fit:contain;background:#060c10;border-radius:14px;display:block;min-height:160px}#gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px}#gallery img{width:100%;border-radius:8px}a{color:#b4c7cf;text-decoration:none}input[type=checkbox]{accent-color:#80e5c4;width:18px;height:18px}label{display:flex;align-items:center;gap:5px}[hidden]{display:none!important}
+</style><header>◉ DOORVIEW <span id="state">OFFLINE</span></header>
+<h1>Front door</h1><section id="login"><form><p>Enter the code shown on your laptop.</p><div class=row><input aria-label="Access code" inputmode=numeric required maxlength=6 size=9 placeholder="6 digits"><button class=primary>Connect</button></div><p id="error"></p></form></section>
+<main hidden><img id="live" alt="Waiting for video"><p id="note"></p><button onclick="document.querySelector('#live').requestFullscreen()">Full screen</button><h2>Recent motion</h2><small>Tap an image to enlarge it. Times follow your laptop clock.</small><section id="gallery"></section></main>
+<script>
+const $=s=>document.querySelector(s)
+let url,seen='',seq='',galleryBusy=false,frames=0,start=performance.now(),fps=0
+$('form').onsubmit=async e=>{e.preventDefault();try{let r=await fetch('/login',{method:'POST',body:$('input').value});if(r.ok){$('input').value='';watch()}else $('#error').textContent=r.status===429?'Wait a minute and retry.':'Check your code.'}catch{$('#error').textContent='Check Wi-Fi.'}}
+async function refresh(id){
+ if(galleryBusy||id===seen)return
+ galleryBusy=true
+ try{
+  let list=await (await fetch('/list',{signal:AbortSignal.timeout(3000)})).json()
+
+  let box=$('#gallery')
+  if(!list.length)box.textContent='No motion captured yet.'
+  else{
+   let old=new Map(Array.from(box.children,a=>[a.dataset.id,a]))
+   box.replaceChildren(...list.map(([key,t])=>{
+    if(old.has(key))return old.get(key)
+    let a=document.createElement('a');a.href='/shot/'+key;a.dataset.id=key
+    a.innerHTML='<img loading="lazy" fetchpriority="low" src="'+a.href+'" alt="Motion">'+t
+    return a
+   }))
+  }
+  seen=id
+ }catch{}finally{galleryBusy=false}
+}
+async function watch(){
+ let delay=0
+ try{
+  let t=performance.now()
+  let r=await fetch('/live',{headers:{'X-Last':seq},signal:AbortSignal.timeout(2500)})
+  if(r.status===401){$('main').hidden=true;$('#login').hidden=false;$('#state').textContent='LOCKED';seq=seen='';$('#gallery').replaceChildren();$('#live').removeAttribute('src');return}
+  $('#login').hidden=true;$('main').hidden=false
+  if(r.status!==200)throw Error()
+  let blob=await r.blob(),h=r.headers
+  let transfer=Math.max(0,Math.round(performance.now()-t)-Number(h.get('X-Wait')))
+  seq=h.get('X-Seq')
+  let old=url;url=URL.createObjectURL(blob);$('#live').src=url
+  if(old)URL.revokeObjectURL(old)
+  $('#state').textContent='● LIVE'
+  frames++
+  let elapsed=performance.now()-start
+  if(elapsed>=1000){
+   fps=Math.round(frames*1000/elapsed);frames=0;start=performance.now()
+   $('#note').textContent=fps+' fps · Laptop interval '+h.get('X-Gap')+' ms · Transfer ~'+transfer+' ms'
+  }
+  refresh(h.get('X-Shot'))
+ }catch{
+  $('#state').textContent='WAITING';$('#live').removeAttribute('src')
+  $('#note').textContent='Keep the laptop preview visible and check Wi-Fi.'
+  delay=300
+ }
+ setTimeout(watch,delay)
+}
+watch()
+</script></html>

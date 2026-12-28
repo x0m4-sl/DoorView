@@ -1,0 +1,58 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>DoorView</title>
+<style>
+*{box-sizing:border-box}body{background:#10191e;color:#eef6f6;font:16px/1.5 system-ui;margin:0 auto;padding:22px;max-width:760px}header,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;color:#7ce6c7;font-weight:bold;letter-spacing:.12em;font-size:13px}h1{font-size:30px;letter-spacing:-1px;margin:16px 0}section{background:#1c2a32;border-radius:18px;padding:18px;margin:16px 0}button,select,input{font:inherit;color:white;background:#2b414b;border:0;border-radius:10px;padding:12px;max-width:100%}button{cursor:pointer;font-weight:600}button.primary{background:#80e5c4;color:#082e26}button:disabled{opacity:.45}p,small{color:#b4c7cf}b{color:#80e5c4}video,#live{width:100%;max-height:52vh;object-fit:contain;background:#060c10;border-radius:14px;display:block;min-height:160px}#gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px}#gallery img{width:100%;border-radius:8px}a{color:#b4c7cf;text-decoration:none}input[type=checkbox]{accent-color:#80e5c4;width:18px;height:18px}label{display:flex;align-items:center;gap:5px}[hidden]{display:none!important}
+</style><header>◉ DOORVIEW <span id="state">OFFLINE</span></header>
+<h1>Front door</h1><video muted playsinline autoplay></video>
+<p id="msg">Close Windows Camera. Preview locally and check the lens before sharing.</p>
+<div class=row><button id="preview">Preview camera</button><select id="cams" aria-label="Camera" disabled></select></div>
+<section><div class=row><label><input type=checkbox id="flip" checked>Rotate 180°</label><label><input type=checkbox id="light">Brighten</label><label><input type=checkbox id="motion" checked>Motion snapshots</label></div>
+<p><label>Stream <select id="quality"><option value="640">Fast · 640 px</option><option value="400">Weak Wi-Fi · 400 px</option><option value="960">Detail · 960 px</option></select></label></p><p>Up to 12 images in laptop memory. Lighting changes can trigger snapshots.</p>
+<div class=row><button class=primary id="share" disabled>Share on Wi-Fi</button><button id="stop" disabled>Stop & clear</button></div></section>
+<section id="pair" hidden>Open on your phone <b>PHONEURL</b><h2>Access code &nbsp; PINCODE</h2>Use trusted home Wi-Fi only. HTTP is unencrypted. Keep this tab visible and the laptop awake.</section>
+<script>
+const $=id=>document.getElementById(id),v=document.querySelector('video'),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d'),tiny=document.createElement('canvas'),g=tiny.getContext('2d',{willReadFrequently:true})
+tiny.width=64;tiny.height=36
+let sharing=false,prev,last=0,busy=false
+function effects(){v.style.transform=$('flip').checked?'rotate(180deg)':'';v.style.filter=$('light').checked?'brightness(1.65)':'none';prev=null}
+$('flip').onchange=$('light').onchange=effects;effects()
+function release(){v.srcObject?.getTracks().forEach(t=>t.stop());v.srcObject=null}
+async function openCam(id){
+ release();$('share').disabled=true
+ try{
+ v.srcObject=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:960},...(id?{deviceId:{exact:id}}:{})},audio:false})
+ await v.play()
+ const track=v.srcObject.getVideoTracks()[0]
+ $('cams').replaceChildren(...(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput').map(d=>new Option(d.label,d.deviceId)))
+ $('cams').value=track.getSettings().deviceId
+ $('cams').disabled=$('share').disabled=$('stop').disabled=false
+ $('state').textContent='LOCAL PREVIEW';$('msg').textContent='Cover the dashcam lens to verify the picture. Choose another camera if needed.'
+ track.onended=()=>{if(sharing)end();else $('share').disabled=true}
+ }catch(e){$('msg').textContent='Close other camera apps, allow camera access and retry. '+e.message}
+}
+$('preview').onclick=()=>openCam();$('cams').onchange=e=>openCam(e.target.value)
+function send(path,body){return fetch(path,{method:'POST',headers:{'X-Key':location.pathname.slice(1)},body,keepalive:path==='/stop'})}
+function end(){sharing=false;release();send('/stop','');$('pair').hidden=true;$('state').textContent='STOPPED';$('msg').textContent='Preview again to restart.';$('preview').disabled=false;$('stop').disabled=$('share').disabled=$('cams').disabled=true;prev=null}
+$('stop').onclick=end;window.onpagehide=()=>{if(sharing)end()}
+$('share').onclick=()=>{sharing=true;$('pair').hidden=false;$('state').textContent='SHARING';$('cams').disabled=$('preview').disabled=$('share').disabled=true;$('msg').textContent='Sharing video only. Stop before switching cameras.'}
+let previousTime=-1
+setInterval(async()=>{
+ if(!sharing||busy||v.readyState<2)return
+ if(previousTime===v.currentTime)return
+ previousTime=v.currentTime
+ busy=true
+ try{
+ const width=Math.min(Number($('quality').value),v.videoWidth),height=Math.round(width*v.videoHeight/v.videoWidth)
+ if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height}
+ ctx.resetTransform()
+ if($('flip').checked){ctx.translate(canvas.width,canvas.height);ctx.rotate(Math.PI)}
+ ctx.filter=v.style.filter;ctx.drawImage(v,0,0,canvas.width,canvas.height)
+ g.drawImage(canvas,0,0,64,36);let a=g.getImageData(0,0,64,36).data,n=0
+ if(prev)for(let i=1;i<a.length;i+=4)if(Math.abs(a[i]-prev[i])>30)n++
+ prev=a;let snap=$('motion').checked&&n>90&&Date.now()-last>5000
+ if(snap)last=Date.now()
+ $('state').textContent='SHARING'
+ let blob=await new Promise(r=>canvas.toBlob(r,'image/jpeg',width<=400 ? .45 : width<=640 ? .56 : .7))
+ if(sharing&&!(await send(snap?'/motion':'/frame',blob)).ok)throw Error()
+ }catch{$('state').textContent='CHECK SERVER'}finally{busy=false}
+},60)
+</script></html>
